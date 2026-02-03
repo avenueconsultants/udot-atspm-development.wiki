@@ -21,13 +21,21 @@ Welcome to the udot-atspm-development wiki!
 
    ```
 
-if you are getting an eror about not having ssl on you machine do this
-```docker run --rm -v ${PWD}\nginx\certs:/certs alpine/openssl `
-  req -x509 -nodes -days 365 -newkey rsa:2048 `
-  -keyout /certs/aspnetapp.key `
-  -out /certs/aspnetapp.crt `
-  -subj "/CN=localhost"
-```
+if you are getting an eror about not having openssl on you machine do this
+
+`docker run --rm -v ${PWD}\nginx\certs:/certs alpine/openssl ``
+  `req -x509 -nodes -days 365 -newkey rsa:2048 ``
+  `-keyout /certs/aspnetapp.key ``
+  `-out /certs/aspnetapp.crt ``
+  `-subj "/CN=localhost"`
+
+`docker run --rm -v ${PWD}\nginx\certs:/certs alpine/openssl ``
+  `pkcs12 -export ``
+  `-out /certs/aspnetapp.pfx ``
+  `-inkey /certs/aspnetapp.key ``
+  `-in /certs/aspnetapp.crt ``
+  `-passout pass:password`
+
 
 
 4. These files are now used by the Docker services via a volume mount defined in the `.env` file:
