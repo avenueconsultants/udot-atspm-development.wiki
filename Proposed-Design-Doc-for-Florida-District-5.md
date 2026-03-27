@@ -1369,16 +1369,501 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 
 ---
 
-## Timeline Estimate
+## Core Project Requirements Checklist
 
-| Phase | Duration | Status |
-|-------|----------|--------|
-| Design & Approval | 1-2 weeks | **Awaiting Approval** |
-| Core Implementation | 2-3 weeks | Blocked on approval |
-| Error Handling & Tests | 1-2 weeks | Blocked on approval |
-| Load Testing & Tuning | 1 week | Blocked on approval |
-| Documentation | 3-5 days | Blocked on approval |
-| **Total** | **~8 weeks** | |
+| Requirement | Status | Notes |
+|-------------|--------|-------|
+| **1. Implement Kafka Listener** | ✅ Included | KafkaLocationEventHostedService + KafkaConsumer integration |
+| **2. Modify TPL Insert** | ✅ Included | BatchByLocationId + SaveWithErrorNotification workflow steps |
+| **3. Configure Fail-Safe Mechanisms** | ✅ Included | Offset commit strategy, dead-letter queues, idempotent DB writes, retry logic |
+| **4. Perform Load Testing** | ✅ Included | Load testing strategy: 10K, 100K, 500K events/sec scenarios |
+| **5. Develop Unit Tests** | ✅ Included | Unit testing + integration testing + performance testing scopes |
+
+---
+
+## Extra Features to Add If We Have Time
+
+### Phase 5: Advanced Monitoring & Observability (Optional)
+
+**Deliverables:**
+- Application Insights / DataDog integration for metrics collection
+- Custom health check indicators
+- Real-time dashboard for Kafka lag, batch throughput, error rates
+- Prometheus metrics endpoint for Kubernetes monitoring
+- Historical trending and alerting on trends (e.g., avg batch size increasing)
+
+**Estimated Effort:** 1-2 weeks
+
+**Value:**
+- Early warning on degradation
+- Capacity planning insights
+- Performance optimization data
+
+---
+
+### Phase 6: Advanced Database Optimization (Optional)
+
+**Deliverables:**
+- Connection pool tuning and dynamic adjustment
+- Batch size auto-tuning based on DB response times
+- Compressed event log storage optimization (compression ratio analysis)
+- Database query optimization and index strategies
+- Archive purging strategy for old compressed logs
+
+**Estimated Effort:** 1-2 weeks
+
+**Value:**
+- 20-30% reduction in DB write latency
+- Better resource utilization
+- Cost savings on storage
+
+---
+
+### Phase 7: Consumer Group Management & Scaling (Optional)
+
+**Deliverables:**
+- Multiple consumer group instances for horizontal scaling
+- Consumer group rebalancing strategy
+- Partition assignment optimization
+- Consumer lag monitoring and alerting
+- Dead-letter queue consumer service (manual inspection & replay)
+
+**Estimated Effort:** 2-3 weeks
+
+**Value:**
+- Scale to 500K+ events/sec if needed
+- Better distribution of load
+- Partition-level diagnostics
+
+---
+
+### Phase 8: Advanced Error Handling & Recovery (Optional)
+
+**Deliverables:**
+- Circuit breaker pattern for failing downstream services
+- Exponential backoff with jitter for retries
+- Bulkhead isolation (separate threads for different error types)
+- Automatic recovery procedures (e.g., auto-restart Kafka consumer on repeated failures)
+- Human-in-the-loop recovery for dead-letter queue processing
+- Event replay capability (replay events from specific timestamp)
+
+**Estimated Effort:** 2-3 weeks
+
+**Value:**
+- More resilient to cascading failures
+- Better recovery from edge cases
+- Manual override capabilities for operations team
+
+---
+
+### Phase 9: Performance & Tuning Tools (Optional)
+
+**Deliverables:**
+- Performance profiling guide (CPU, memory, I/O)
+- Load testing harness (generate synthetic events at configurable rates)
+- Batch size recommendation engine (based on Kafka lag and DB throughput)
+- Parallelism tuning analyzer
+- Bottleneck identification tool
+
+**Estimated Effort:** 1-2 weeks
+
+**Value:**
+- Easy performance baseline establishment
+- Tuning recommendations for different deployment sizes
+- Self-service performance diagnostics
+
+---
+
+### Phase 10: Operational Runbooks & Documentation (Optional)
+
+**Deliverables:**
+- Runbook: Kafka connection troubleshooting
+- Runbook: Database write failures (recovery procedures)
+- Runbook: Memory leak detection and remediation
+- Runbook: Consumer group rebalancing
+- Runbook: Dead-letter queue processing and event replay
+- FAQ: Common issues and solutions
+- Performance tuning guide by deployment size
+- Disaster recovery procedures
+
+**Estimated Effort:** 1 week
+
+**Value:**
+- Faster MTTR (mean time to recovery) for operations
+- Self-service troubleshooting
+- Knowledge capture for team
+
+---
+
+### Phase 11: Advanced Testing Scenarios (Optional)
+
+**Deliverables:**
+- Chaos engineering tests (random service failures)
+- Extended stability testing (30 days continuous running)
+- Multi-region failover testing
+- Kafka broker failure/recovery scenarios
+- Database failover testing
+- Network partition testing
+- Memory pressure testing
+- Concurrent offset commit testing
+
+**Estimated Effort:** 2-3 weeks
+
+**Value:**
+- High confidence in production readiness
+- Edge case handling
+- SLA validation
+
+---
+
+### Phase 12: Integration with Existing Systems (Optional)
+
+**Deliverables:**
+- Integration with existing WatchDog service for unified alerting
+- Integration with existing health check framework
+- Metrics pipeline to existing monitoring system
+- Log aggregation setup
+- Integration tests with real production-like data
+
+**Estimated Effort:** 1-2 weeks
+
+**Value:**
+- Unified operations experience
+- Reuse of existing infrastructure
+- Lower operational overhead
+
+---
+
+### Phase 13: API & Management Interface (Optional)
+
+**Deliverables:**
+- REST API for workflow control (pause, resume, restart)
+- Consumer group offset reset endpoint (emergency rewind)
+- Metrics query endpoint (real-time status)
+- Batch replay endpoint (replay events by date range)
+- Configuration hot-reload (change settings without restart)
+- Admin dashboard web UI (real-time visualization)
+
+**Estimated Effort:** 2-3 weeks
+
+**Value:**
+- Operational flexibility
+- Emergency recovery procedures
+- Real-time visibility
+
+---
+
+## Recommended Prioritization
+
+**Must Have (Core Commitment):**
+- Core Kafka listener implementation
+- TPL Dataflow pipeline with batching
+- Fail-safe mechanisms (offset management, dead-letter)
+- Unit & integration tests
+- Load testing validation
+
+**Should Have (Add if timeline allows ~3-4 weeks extra):**
+- Advanced monitoring & observability (Phase 5)
+- Operational runbooks & documentation (Phase 10)
+- Integration with existing systems (Phase 12)
+
+**Nice to Have (Add if budget allows ~8+ weeks extra):**
+- All remaining phases
+
+---
+
+## Timeline Estimate (Extended)
+
+| Phase | Duration | Priority | Status |
+|-------|----------|----------|--------|
+| Design & Approval | 1-2 weeks | Must | **Awaiting Approval** |
+| **Core Implementation** | **2-3 weeks** | **Must** | Blocked on approval |
+| **Error Handling & Tests** | **1-2 weeks** | **Must** | Blocked on approval |
+| **Load Testing & Tuning** | **1 week** | **Must** | Blocked on approval |
+| **Documentation** | **3-5 days** | Must | Blocked on approval |
+| **Total Core** | **~8 weeks** | - | - |
+| Phase 5: Monitoring | 1-2 weeks | Should | Optional |
+| Phase 6: DB Optimization | 1-2 weeks | Should | Optional |
+| Phase 7: Consumer Scaling | 2-3 weeks | Should | Optional |
+| Phase 8: Advanced Error Handling | 2-3 weeks | Nice | Optional |
+| Phase 9: Performance Tools | 1-2 weeks | Nice | Optional |
+| Phase 10: Runbooks | 1 week | Should | Optional |
+| Phase 11: Chaos Testing | 2-3 weeks | Nice | Optional |
+| Phase 12: System Integration | 1-2 weeks | Nice | Optional |
+| Phase 13: Management API | 2-3 weeks | Nice | Optional |
+| **Total Extended** | **~30+ weeks** | - | - |
+
+---
+
+## ⚡ COMPRESSED 2-WEEK SPRINT PLAN (Contract Timeline)
+
+### ⚠️ Important: Scope Reduction Required
+
+**Constraint:** 2 weeks to deliver all 5 core requirements  
+**Current Estimate:** ~8 weeks for full implementation  
+**Compression Ratio:** 4x faster (very aggressive)
+
+**Approach:** MVP feature set with deferred enhancements
+
+### MVP Scope (Must Deliver in 2 Weeks)
+
+✅ **Implement Kafka Listener** (Minimal viable version)
+- Basic consumer connecting to Kafka topic
+- Simple event consumption loop
+- No advanced consumer group management
+
+✅ **Modify TPL Insert** (Basic batching only)
+- BatchBlock for event collection
+- Simple batch-by-location logic
+- No advanced partition strategies
+
+✅ **Configure Fail-Safe Mechanisms** (Essential only)
+- Offset commit after DB write (no auto-commit)
+- Basic dead-letter queue for errors
+- Email alerts on critical failures (Kafka down, DB down)
+
+✅ **Perform Load Testing** (Smoke test level)
+- Basic load testing script (10K events)
+- Measure throughput and latency
+- No 100K/500K comprehensive testing
+
+✅ **Develop Unit Tests** (Core path only)
+- Unit tests for decode and batch logic
+- Integration test for happy path
+- No chaos/edge case testing
+
+### Deferred Features (Post-Contract)
+
+❌ **Not in 2 weeks (add after delivery):**
+- Advanced monitoring/metrics
+- Performance optimization
+- Consumer group scaling
+- Extended chaos testing
+- Advanced failure scenarios
+- Management API
+- Detailed documentation
+
+---
+
+### Week 1: Implementation Sprint
+
+#### **Day 1-2: Kafka Listener Setup (8 hours)**
+
+**Tasks:**
+- [ ] Create `KafkaEvent.cs` model (30 min)
+- [ ] Create `KafkaLocationWorkflowOptions.cs` config class (30 min)
+- [ ] Create basic Kafka consumer wrapper (2 hours)
+- [ ] Implement `KafkaLocationEventHostedService` (3 hours)
+- [ ] Wire into Program.cs DI (1 hour)
+
+**Deliverable:** Service starts, connects to Kafka, logs messages
+
+**Shortcut:** Use Confluent.Kafka library only (no abstraction layer)
+
+---
+
+#### **Day 3-4: TPL Workflow & Batching (8 hours)**
+
+**Tasks:**
+- [ ] Create `KafkaLocationEventWorkflow` class (2 hours)
+- [ ] Create `DecodeKafkaEventsWithErrorTracking` step (2 hours)
+- [ ] Create `BatchByLocationId` step with TimeoutBlock (2 hours)
+- [ ] Reuse existing `ArchiveDataEvents` (30 min)
+- [ ] Link workflow steps together (1 hour)
+
+**Deliverable:** Events flow through decode → batch → archive pipeline
+
+**Shortcut:** Keep decode simple (thin wrapper around existing importer)
+
+---
+
+#### **Day 5: Offset Management & Error Handling (8 hours)**
+
+**Tasks:**
+- [ ] Create `SaveWithErrorNotification` wrapping existing save step (2 hours)
+- [ ] Implement offset commit AFTER DB write (1.5 hours)
+- [ ] Create basic dead-letter handler (1.5 hours)
+- [ ] Configure appsettings.json with Kafka settings (1 hour)
+- [ ] Add email alert on Kafka disconnect (1 hour)
+- [ ] Testing above components (1 hour)
+
+**Deliverable:** Offsets committed correctly, errors sent to dead-letter
+
+**Shortcut:** Dead-letter = simple file logging (upgrade to Kafka topic later)
+
+---
+
+### Week 2: Testing & Validation Sprint
+
+#### **Day 6-7: Unit Tests (8 hours)**
+
+**Tasks:**
+- [ ] Unit test: `DecodeKafkaEventsWithErrorTracking` (2 hours)
+- [ ] Unit test: `BatchByLocationId` logic (2 hours)
+- [ ] Unit test: Offset commit on success/failure (2 hours)
+- [ ] Integration test: Full happy path (1.5 hours)
+- [ ] Integration test: Error scenarios (0.5 hours)
+
+**Deliverable:** ≥80% code coverage on critical paths
+
+**Shortcut:** Mock Kafka consumer, mock DB
+
+**Test Framework:** MSTest or xUnit (already in project)
+
+---
+
+#### **Day 8-9: Load Testing (8 hours)**
+
+**Tasks:**
+- [ ] Create load test script (Kafka event generator) (2 hours)
+- [ ] Run baseline test: 1000 events/sec (1 hour)
+- [ ] Run stress test: 10,000 events/sec (1 hour)
+- [ ] Measure latency, throughput, memory (1 hour)
+- [ ] Document results and create report (2 hours)
+
+**Deliverable:** Load test results showing throughput and latency baseline
+
+**Shortcut:** Simple console app to generate events (not comprehensive)
+
+**Target:** Show ≥10K events/sec sustained
+
+---
+
+#### **Day 10: Deployment & Validation (4 hours)**
+
+**Tasks:**
+- [ ] Create Docker Compose for local testing (1.5 hours)
+- [ ] Manual end-to-end validation (1 hour)
+- [ ] Bug fixes and final tweaks (1.5 hours)
+
+**Deliverable:** Working Docker Compose setup, all tests passing
+
+---
+
+### Daily Standup Goals (Template)
+
+```
+Day X Status:
+- ✅ Completed: [Task 1, Task 2]
+- ⏳ In Progress: [Task]
+- 🚫 Blocked: [Issue]
+- 📊 Risk Level: Green/Yellow/Red
+```
+
+---
+
+### Risk Mitigation for 2-Week Timeline
+
+| Risk | Likelihood | Mitigation |
+|------|-----------|-----------|
+| **Scope creep** | HIGH | Red-line MVP; defer extras to Phase 2 |
+| **Testing incomplete** | MEDIUM | Focus on happy path only in Week 2 |
+| **Kafka connection issues** | MEDIUM | Start with Docker Kafka early, test in parallel |
+| **DB schema incompatibility** | MEDIUM | Validate idempotent upsert works on Day 1 |
+| **Load test reveals bottleneck** | MEDIUM | Cap test at 10K events/sec (not ambitious) |
+| **Team context switching** | HIGH | Dedicated sprint, no interruptions |
+| **Offset commit bugs** | MEDIUM | Heavy testing on Day 5-6 |
+
+---
+
+### Definition of Done (2 Weeks)
+
+✅ **Requirement 1: Kafka Listener**
+- [ ] Connects to Kafka on startup
+- [ ] Consumes messages continuously
+- [ ] Logs connection status
+
+✅ **Requirement 2: TPL Insert**
+- [ ] Decode → Batch → Archive → Save pipeline works
+- [ ] Events batched by LocationIdentifier
+- [ ] No data loss in happy path
+
+✅ **Requirement 3: Fail-Safe Mechanisms**
+- [ ] Offsets committed AFTER successful DB write
+- [ ] Dead-letter queue captures errors
+- [ ] Email alerts on Kafka/DB failures
+
+✅ **Requirement 4: Load Testing**
+- [ ] Load test script creates and measures throughput
+- [ ] Achieves ≥10K events/sec
+- [ ] Latency < 5 seconds documented
+
+✅ **Requirement 5: Unit Tests**
+- [ ] ≥80% code coverage on workflow steps
+- [ ] Happy path integration test passes
+- [ ] Error handling tested
+
+---
+
+### What's NOT in 2 Weeks (Post-Delivery Backlog)
+
+| Feature | Why Deferred | Effort |
+|---------|-------------|--------|
+| **Consumer group scaling** | Complex partition management | 2-3 weeks |
+| **Advanced monitoring (Prometheus)** | Nice-to-have, not required | 1-2 weeks |
+| **Chaos testing** | Beyond MVP scope | 2-3 weeks |
+| **100K+ events/sec testing** | Stress testing, not baseline | 1 week |
+| **Operational runbooks** | Required for production roll-out | 1 week |
+| **Management API** | Admin features for future | 2-3 weeks |
+| **System integration (WatchDog)** | Can integrate after MVP | 1-2 weeks |
+
+---
+
+### Sprint Success Criteria
+
+🎯 **On Day 10, you should have:**
+
+1. 🟢 Working Kafka listener consuming events
+2. 🟢 Events processed through batching → saving pipeline
+3. 🟢 Offset management working correctly
+4. 🟢 Email alerts firing on failures
+5. 🟢 Unit tests passing (≥80% coverage)
+6. 🟢 Load test showing 10K events/sec capability
+7. 🟢 Docker Compose environment running end-to-end
+8. 🟢 All 5 requirements met at MVP level
+
+---
+
+### Recommended Team Composition
+
+- **1 Senior Dev:** Architecture, Kafka integration, mentoring
+- **1-2 Mid/Junior Devs:** Implementation, testing
+- **1 QA/Test:** Load testing, test automation
+- **1 DevOps:** Docker setup, environment configuration
+
+**Full-time sprint:** No context switching, dedicated team
+
+---
+
+### Communication & Handoff
+
+**Week 1 Checkpoint (Day 5):**
+- [ ] Kafka listener working
+- [ ] Workflow pipeline linked
+- [ ] Offset management tested
+
+**Week 2 Final (Day 10):**
+- [ ] All tests passing
+- [ ] Load testing complete
+- [ ] Ready for contract sign-off
+
+**Post-Sprint (Week 3+):**
+- Document known limitations
+- Plan Phase 2: Advanced features
+- Schedule production deployment
+
+---
+
+### Notes & Dependencies
+
+**Critical Assumptions for 2-Week Timeline:**
+1. ✅ Database idempotent upsert already works (validate Day 1)
+2. ✅ Kafka broker accessible and configured
+3. ✅ Team has Kafka/C# experience
+4. ✅ No external approvals/change control delays
+5. ✅ Test environment available Day 1
+
+**If any assumption fails:** Timeline extends to 3-4 weeks
 
 ---
 
