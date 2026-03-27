@@ -337,16 +337,19 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 
 ### Infrastructure Assumptions
 
-4. **Kafka Availability**
+4. **Kafka Availability & Retention**
    - Kafka cluster is stable and available 99.9% of the time during operation
    - Kafka broker configuration supports consumer groups and offset tracking
-   - Topic retention is configured to prevent message loss before consumption
+   - **Topic retention configured to at least 7 days** (prevents data loss if service down)
+   - Kafka consumer group offsets persist in `__consumer_offsets` topic
    - Kafka is accessible on configured bootstrap servers with authentication (if needed)
 
-5. **Database Capacity**
-   - Database connection pool (size 10) can sustain bulk inserts at scale
+5. **Database Idempotency & Upserts**
+   - **CRITICAL: `IEventLogRepository.Upsert()` must be idempotent**
+   - Database uses MERGE/INSERT...ON CONFLICT to prevent duplicate writes
+   - Keyed by (LocationIdentifier, EventTimestamp, DeviceId) ensures no duplicates
+   - Batch upsert can be safely re-executed without data corruption
    - Database can handle 10-20 bulk insert operations per second
-   - Existing `IEventLogRepository.Upsert()` is optimized for bulk operations
    - No schema changes required to existing `CompressedEventLogBase` or related tables
 
 6. **Email Service**
@@ -475,10 +478,13 @@ Infrastructure/
 │   │   - Configurable batch size & timeout
 │   │   - Partial flush on timeout
 │   │
-│   └── SaveWithErrorNotification.cs (NEW)
-│       - Wraps existing SaveArchivedEventLogs
-│       - Tracks consecutive failures
-│       - Email alerts on DB failures
+│   ├── SaveWithErrorNotification.cs (NEW)
+│   │   - Wraps existing SaveArchivedEventLogs
+│   │   - Tracks consecutive failures
+│   │   - Email alerts on DB failures
+│   │   - CRITICAL: Commits Kafka offsets AFTER successful DB write
+│   │   - Handles dead-letter routing for permanent failures
+│   │   - Detects idempotent duplicates (already in DB)
 │
 ├── HostedServices/
 │   ├── KafkaLocationEventHostedService.cs (NEW)
@@ -582,7 +588,10 @@ appsettings.json (configuration additions):
       "ConsumerCount": 3,
       "SecurityProtocol": "PlainText",
       "FetchBatchSize": 100,
-      "SessionTimeoutMs": 30000
+      "SessionTimeoutMs": 30000,
+      "HeartbeatIntervalMs": 10000,
+      "AutoOffsetReset": "earliest",
+      "EnableAutoCommit": false
     }
   }
 }
@@ -595,6 +604,10 @@ appsettings.json (configuration additions):
 - `ConsumerCount`: Number of concurrent Kafka consumers (tune to topic partitions)
 - `SecurityProtocol`: PlainText, SASL_SSL, etc. (based on Kafka security)
 - `FetchBatchSize`: Messages fetched per poll (tradeoff latency vs throughput)
+- **`AutoOffsetReset: "earliest"`** ⭐ Start from beginning if offsets lost
+- **`EnableAutoCommit: false`** ⭐ CRITICAL - Manually commit after successful DB write
+- `SessionTimeoutMs`: 30 seconds before consumer considered dead and rebalanced
+- `HeartbeatIntervalMs`: Heartbeat frequency to prove liveness
 
 ### Batching Configuration
 
@@ -684,6 +697,393 @@ appsettings.json (configuration additions):
 | **Database Connection Timeout** | DB unavailable | Retry with exponential backoff | DB service restored | ✅ After 3 failures |
 | **Database Write Failure** | Foreign key error, constraint violation | Log error, do NOT retry (would perpetually fail) | Investigate schema/data issue | ✅ Immediately |
 | **Memory Exhaustion** | Too many batches queued | Backpressure (Kafka consumer pauses) | Downstream processing catches up | ✅ Critical alert |
+
+---
+
+## Kafka Offset Management & Recovery
+
+### How Far Back Do We Look If Kafka Goes Down?
+
+**Short Answer:** Depends on consumer group offset state and Kafka topic retention policy.
+
+### Consumer Group Offset Behavior
+
+**Scenario 1: Service Down < Kafka Retention Period (Typical)**
+
+```
+Timeline:
+  10:00 - Event 1 arrives, processed successfully
+  10:05 - Event 2 arrives, processed successfully
+  10:10 - Kafka broker crashes
+  10:20 - Kafka broker comes back up
+  10:25 - Our service reconnects
+
+Result:
+  ✅ Service resumes from offset after Event 2
+  ✅ No events are re-processed (offsets preserved in Kafka broker)
+  ✅ No data loss
+```
+
+**Scenario 2: Service Down > Kafka Retention Period (Unlikely but Possible)**
+
+```
+Timeline:
+  10:00 - Event 1 processed, offset committed to Kafka
+  12:00 - Service crashes (still down)
+  24:00 - Kafka retention expires (e.g., 7 days default)
+  25:00 - Service comes back up
+
+Result:
+  ❌ Events older than retention are LOST (garbage collected by Kafka)
+  ❌ Service resumes from earliest available offset
+  ❌ Data loss for those ~24 hours of events
+```
+
+### Configuration & Mitigation
+
+**Kafka Broker Configuration (Recommended):**
+
+```json
+{
+  "KafkaLocationWorkflow": {
+    "Kafka": {
+      "BootstrapServers": "kafka:9092",
+      "Topic": "device-events",
+      "ConsumerGroupId": "location-ingestion-v1",
+      "AutoOffsetReset": "earliest",
+      "EnableAutoCommit": false,
+      "SessionTimeoutMs": 30000,
+      "HeartbeatIntervalMs": 10000
+    }
+  }
+}
+```
+
+**Configuration Details:**
+
+- **`AutoOffsetReset: "earliest"`**
+  - If offsets are lost or invalid, start from the beginning of the topic
+  - Alternative: `"latest"` (skip missed messages, may lose data)
+  - Recommendation: Use `"earliest"` for data integrity
+  - ⚠️ Only matters if consumer group crashes and Kafka broker also crashes (unlikely)
+
+- **`EnableAutoCommit: false`**
+  - ✅ CRITICAL: Disable auto-commit of offsets
+  - Give us control over WHEN offsets are committed
+  - See "Database Failure Recovery" section below for offset commit strategy
+
+- **`SessionTimeoutMs: 30000`**
+  - Kafka will wait 30 seconds before considering consumer dead
+  - If service unresponsive for 30s, Kafka rebalances consumer group
+  - Recommendation: 30 seconds is reasonable for most cases
+
+- **`HeartbeatIntervalMs: 10000`**
+  - Consumer sends heartbeat every 10 seconds to prove it's alive
+  - Kafka tracks if heartbeats stop
+  - Recommendation: Keep at 10 seconds
+
+**Recommended Kafka Topic Retention (Server-Side):**
+
+```bash
+# Set topic retention to at least 7 days (recommended for daily operations)
+kafka-configs.sh --bootstrap-server kafka:9092 \
+  --entity-type topics \
+  --entity-name device-events \
+  --alter \
+  --add-config retention.ms=604800000  # 7 days in milliseconds
+```
+
+**Rationale:**
+- Service can be down up to 7 days without data loss
+- Gives operations team time to recover and restart service
+- Typical backup windows fit within 7 days
+- Adjust based on your SLA and disk capacity
+
+---
+
+## Database Failure Recovery
+
+### What Happens If Database Write Fails and Service Goes Down?
+
+**Critical Issue:** Default Kafka offset commit behavior can lose events.
+
+### The Problem Scenario
+
+```
+Timeline (WITHOUT Proper Offset Management):
+  10:00 - Batch 1 (1000 events) received from Kafka
+  10:01 - Batch 1 decoded successfully
+  10:02 - Batch 1 INSTANTLY committed offset to Kafka (AUTO-COMMIT)
+  10:03 - DB connection timeout during write attempt
+  10:04 - Retry fails, batch queued for later
+  10:05 - Service crashes unexpectedly
+  10:06 - Service restarts
+  
+Result:
+  ❌ Offsets show "we processed up to event 1000"
+  ❌ Batch 1 is lost (not in DB, not in Kafka queue)
+  ❌ Data loss of 1000 events
+```
+
+### Recommended Solution: Commit After Success
+
+**Strategy: Only commit Kafka offset AFTER successful database write**
+
+```csharp
+// Workflow execution order:
+// 1. Consume from Kafka (do NOT commit yet)
+// 2. Decode events
+// 3. Batch by location
+// 4. Archive batch
+// 5. Write batch to database
+// 6. Only if step 5 succeeds: Commit Kafka offset
+// 7. If step 5 fails: Do NOT commit, retry on next run
+```
+
+**Implementation Pattern:**
+
+```csharp
+public class SaveWithOffsetCommit : TransformManyProcessStepBaseAsync<CompressedEventLogBase, CompressedEventLogBase>
+{
+    private readonly IEventLogRepository _repo;
+    private readonly IKafkaConsumer _kafkaConsumer;  // Injected
+    private readonly IWatchdogEmailService _emailService;
+
+    protected override async IAsyncEnumerable<CompressedEventLogBase> 
+        Process(CompressedEventLogBase input, [EnumeratorCancellation] CancellationToken cancelToken = default)
+    {
+        try
+        {
+            // Step 1: Write to database
+            var result = await _repo.Upsert(input);
+            
+            // Step 2: Only commit Kafka offsets if DB write succeeded
+            await _kafkaConsumer.CommitOffsetAsync(input.BatchId, cancelToken);
+            
+            _logger.LogInformation("Batch {BatchId} saved and offset committed", input.Id);
+            yield return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to save batch {BatchId}. Offsets NOT committed - will retry on restart", input.Id);
+            
+            // Alert operations team
+            await _emailService.SendAlert(
+                subject: $"❌ Database Write Failed (Batch will be retried): {input.Id}",
+                body: $"Failed to write batch to database. Offsets are NOT committed.\n\n" +
+                      $"On restart, this batch will be reprocessed from Kafka.\n\n" +
+                      $"Error: {ex.Message}");
+            
+            throw; // Fail the batch, will retry on next service restart
+        }
+    }
+}
+```
+
+### Failure Scenarios & Recovery
+
+**Scenario 1: DB Write Fails, Service Stays Running**
+
+```
+Timeline:
+  10:00 - Batch 1 arrives, offsets NOT committed
+  10:01 - DB connection timeout
+  10:02 - Alert sent to ops
+  10:03 - Service still running, retrying Batch 1
+  10:10 - DB comes back up
+  10:11 - Retry succeeds, offsets committed
+  
+Result:
+  ✅ Batch 1 written exactly once (idempotent upsert)
+  ✅ No data loss
+  ✅ Small latency increase (~10 minutes)
+```
+
+**Scenario 2: DB Write Fails, Service Crashes**
+
+```
+Timeline:
+  10:00 - Batch 1 arrives, offsets NOT committed
+  10:01 - DB connection timeout
+  10:02 - Alert sent to ops
+  10:03 - Service crashes (unhandled exception from retry logic)
+  10:05 - Ops team restarts service manually
+  10:06 - Service reconnects to Kafka at same offset (Batch 1 not yet committed)
+  10:07 - Batch 1 reprocessed from Kafka
+  10:08 - DB comes back up, write succeeds
+  10:09 - Offsets committed
+  
+Result:
+  ✅ Batch 1 written exactly once (idempotent upsert handles duplicate)
+  ✅ No data loss
+  ✅ Assumes DB restored before service restart
+```
+
+**Scenario 3: DB Write Succeeds But Crash Before Offset Commit**
+
+```
+Timeline:
+  10:00 - Batch 1 arrives
+  10:01 - DB write succeeds (batch in DB)
+  10:02 - About to commit offset...
+  10:03 - CRASH (before offset commit completes)
+  10:04 - Service restarts
+  10:05 - Kafka offset still shows "before Batch 1"
+  10:06 - Batch 1 reprocessed from Kafka
+  10:07 - DB upsert detects duplicate (idempotent)
+  
+Result:
+  ✅ Batch 1 in DB (duplicate write prevented by database)
+  ✅ No data loss
+  ✅ Minor duplicate write overhead (should be negligible)
+```
+
+### Database Idempotency Requirement
+
+**Critical for this to work:** Database inserts must be **idempotent** (safe to insert same batch twice).
+
+**Implementation in IEventLogRepository.Upsert():**
+
+```csharp
+public class EventLogRepository : IEventLogRepository
+{
+    public async Task<CompressedEventLogBase> Upsert(CompressedEventLogBase eventLog)
+    {
+        // Use MERGE or INSERT...ON CONFLICT...UPDATE
+        // Keyed by: (LocationIdentifier, EventTimestamp, DeviceId)
+        
+        // SQL Server: MERGE
+        // MySQL: INSERT...ON DUPLICATE KEY UPDATE
+        // PostgreSQL: INSERT...ON CONFLICT...DO UPDATE
+        
+        // Example (SQL Server):
+        string sql = @"
+            MERGE INTO CompressedEventLogs AS target
+            USING (SELECT @LocationId, @EventTimestamp, @DeviceId) AS source
+            ON target.LocationId = source.LocationId 
+               AND target.EventTimestamp = source.EventTimestamp
+               AND target.DeviceId = source.DeviceId
+            WHEN MATCHED THEN
+                UPDATE SET Data = @Data, UpdatedAt = GETUTCDATE()
+            WHEN NOT MATCHED THEN
+                INSERT (LocationId, EventTimestamp, DeviceId, Data, CreatedAt, UpdatedAt)
+                VALUES (@LocationId, @EventTimestamp, @DeviceId, @Data, GETUTCDATE(), GETUTCDATE());
+        ";
+        
+        // Execute merge
+        await connection.ExecuteAsync(sql, eventLog);
+        return eventLog;
+    }
+}
+```
+
+### Dead-Letter Queue for Permanent Failures
+
+**For errors that can't be recovered** (schema mismatch, foreign key errors), use dead-letter queue:
+
+```csharp
+public class SaveWithDeadLetter : TransformManyProcessStepBaseAsync<CompressedEventLogBase, CompressedEventLogBase>
+{
+    private readonly IEventLogRepository _repo;
+    private readonly IKafkaConsumer _kafkaConsumer;
+    private readonly IKafkaProducer _deadLetterProducer;  // Dead-letter topic
+
+    protected override async IAsyncEnumerable<CompressedEventLogBase> 
+        Process(CompressedEventLogBase input, [EnumeratorCancellation] CancellationToken cancelToken = default)
+    {
+        try
+        {
+            await _repo.Upsert(input);
+            await _kafkaConsumer.CommitOffsetAsync(input.BatchId, cancelToken);
+            yield return input;
+        }
+        catch (ForeignKeyException ex)
+        {
+            // Permanent error - location doesn't exist
+            _logger.LogError(ex, "Foreign key error for batch {BatchId}. Sending to dead-letter queue.", input.Id);
+            
+            // Send to dead-letter topic for manual inspection
+            await _deadLetterProducer.ProduceAsync(
+                "device-events-dead-letter",
+                new { 
+                    originalBatch = input,
+                    error = ex.Message,
+                    timestamp = DateTime.UtcNow,
+                    reason = "Foreign key constraint violation"
+                });
+            
+            // Commit offset so we don't retry forever
+            await _kafkaConsumer.CommitOffsetAsync(input.BatchId, cancelToken);
+            
+            // Alert ops team for manual intervention
+            await _emailService.SendAlert(
+                subject: $"🔴 DEAD-LETTER: Foreign Key Error - Manual Inspection Required",
+                body: $"Batch {input.Id} sent to dead-letter queue.\n\n" +
+                      $"Error: {ex.Message}\n\n" +
+                      $"Topic: device-events-dead-letter\n\n" +
+                      $"Action: Verify location exists in reference database");
+            
+            throw;
+        }
+        catch (ConstraintViolationException ex)
+        {
+            // Could be duplicate (idempotent) or schema issue
+            _logger.LogWarning(ex, "Constraint violation for batch {BatchId}. Checking if idempotent...", input.Id);
+            
+            // Check if batch already exists in DB
+            var existingBatch = await _repo.GetByBatchIdAsync(input.BatchId);
+            if (existingBatch != null)
+            {
+                _logger.LogInformation("Batch {BatchId} already in database. Committing offset (idempotent).", input.Id);
+                await _kafkaConsumer.CommitOffsetAsync(input.BatchId, cancelToken);
+                yield return existingBatch;
+            }
+            else
+            {
+                // Not idempotent - real constraint violation
+                _logger.LogError(ex, "Real constraint violation for batch {BatchId}. Sending to dead-letter.", input.Id);
+                
+                await _deadLetterProducer.ProduceAsync("device-events-dead-letter", new
+                {
+                    originalBatch = input,
+                    error = ex.Message,
+                    timestamp = DateTime.UtcNow,
+                    reason = "Non-idempotent constraint violation"
+                });
+                
+                await _kafkaConsumer.CommitOffsetAsync(input.BatchId, cancelToken);
+                throw;
+            }
+        }
+    }
+}
+```
+
+### Monitoring & Alerting for Recovery
+
+**Key Metrics:**
+
+- `Events_Committed_Offset_Lag` - How many events waiting for successful DB write
+- `Batches_Pending_Offset_Commit` - Number of failed batches retrying
+- `Dead_Letter_Queue_Size` - Count of permanent failures
+- `Database_Write_Retry_Count` - Retries in progress
+
+**Example Alert Escalation:**
+
+```csharp
+// Escalate alert if offset lag grows
+if (offsetLag > 10000)  // 10K+ events not yet committed
+{
+    // Tier 1: Email ops team
+    await SendAlert("High offset lag: " + offsetLag);
+    
+    // Tier 2: If lag grows for 5 minutes, escalate to on-call
+    if (offsetLag > 100000 && lagGrowingFor > 5 * 60000)
+    {
+        await CallOnCall("CRITICAL: Kafka offset lag not decreasing. Check database status.");
+    }
+}
+```
 
 ### Email Alert Template Examples
 
@@ -940,9 +1340,12 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 | Risk | Impact | Likelihood | Mitigation |
 |------|--------|-----------|-----------|
 | **Kafka broker unavailable** | Events not ingested, latency increases | Medium | Persistent reconnection logic, health checks, alerts |
+| **Kafka retention exceeded while service down** | Data loss of old events | Very Low | Set retention ≥ 7 days, SLA ≤ 7 days downtime, monitor lag |
+| **Database write fails then service crashes** | Data loss if offsets committed early | Low | Commit offsets AFTER successful DB write (not auto-commit), idempotent upserts |
 | **Database connection exhaustion** | Write failures, events queue in memory | Low | Connection pooling (10), single writer thread, monitoring |
 | **Memory exhaustion** | Service crash, data loss | Low | Backpressure, batch timeout, memory monitoring |
 | **Event decode failure** | Invalid data in system | Medium | Dead-letter queue, schema validation, error tracking |
+| **Duplicate event write** | Data duplication | Low | Database upsert with idempotency key, prevent if offset commit succeeds |
 | **Email alert fatigue** | Alerts ignored | Low | Intelligent thresholding, alert aggregation, escalation rules |
 | **Kafka consumer lag grows unbounded** | Events progressively delayed | Low | Monitor lag, tune parallelism, check downstream bottlenecks |
 | **Location identifier collisions** | Wrong locations grouped together | Very Low | Unique constraint on LocationIdentifier in batch grouping |
