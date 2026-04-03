@@ -130,10 +130,10 @@ A new workflow called `KafkaLocationEventWorkflow` will:
 ┌─────────────────────────────────────────────────────────────────┐
 │ Kafka Event (KafkaEvent)                                        │
 │ {                                                               │
-│   "signalId": "LOC-123",                              │
-│   "timestamp": "2026-03-27T14:30:00Z",                     │
-│   "eventCode": "..."                                              │
-│   "eventParam": "..."                                              │
+│   "signalId": "LOC-123",                                        │
+│   "timestamp": "2026-03-27T14:30:00Z",                          │
+│   "eventCode": "..."                                            │
+│   "eventParam": "..."                                           │
 │ }                                                               │
 └──────────────────┬──────────────────────────────────────────────┘
                    │
@@ -202,10 +202,10 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 └─────────────────────┬───────────────────────────────────────────┘
                       │
                       ▼
-        ┌──────────────────────────────┐
-        │ KafkaLocationEventHostedService       │
-        │ starts as BackgroundService   │
-        └──────────────────┬─────────────┘
+        ┌──────────────────────────────────┐
+        │ KafkaLocationEventHostedService  │
+        │ starts as BackgroundService      │
+        └──────────────────┬───────────────┘
                            │
                            ▼
               ┌────────────────────────┐
@@ -218,7 +218,7 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
               │ Kafka Consumer connects        │
               │ Subscribes to topic            │
               │ Begins listening for events    │
-              └────────────────────┬──────────┘
+              └────────────────────┬───────────┘
                                    │
                     ┌──────────────┴──────────────┐
                     │                             │
@@ -228,7 +228,7 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
         │ continuously       │      │ (App stops)            │
         │ 24/7               │      │ Workflow completes     │
         │                    │      │ pending events         │
-        │ (repeat forever)   │◄─────┤ then closes           │
+        │ (repeat forever)   │◄─────┤ then closes            │
         └────────────────────┘      └────────────────────────┘
 ```
 
@@ -240,26 +240,26 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    ASP.NET Core Application                      │
-│                                                                  │
+│                    ASP.NET Core Application                     │
+│                                                                 │
 │  ┌──────────────────────────────────────────────────────────┐   │
 │  │ Hosted Services / Background Tasks                       │   │
-│  │                                                           │   │
+│  │                                                          │   │
 │  │  ┌────────────────────────────────────────────────────┐  │   │
-│  │  │ KafkaLocationEventHostedService                   │  │   │
-│  │  │ - Starts on app startup                           │  │   │
-│  │  │ - Manages workflow lifecycle                      │  │   │
-│  │  │ - Handles graceful shutdown                       │  │   │
+│  │  │ KafkaLocationEventHostedService                    │  │   │
+│  │  │ - Starts on app startup                            │  │   │
+│  │  │ - Manages workflow lifecycle                       │  │   │
+│  │  │ - Handles graceful shutdown                        │  │   │
 │  │  └───────────┬────────────────────────────────────────┘  │   │
 │  │             │                                            │   │
 │  │             ▼                                            │   │
 │  │  ┌────────────────────────────────────────────────────┐  │   │
-│  │  │ KafkaLocationEventWorkflow                        │  │   │
-│  │  │ - Input: ActionBlock<KafkaEvent>                 │  │   │
-│  │  │ - Steps: Decode → Batch → Archive → Save        │  │   │
-│  │  │ - Output: ChannelWriter<CompressedEventLogBase>  │  │   │
+│  │  │ KafkaLocationEventWorkflow                         │  │   │
+│  │  │ - Input: ActionBlock<KafkaEvent>                   │  │   │
+│  │  │ - Steps: Decode → Batch → Archive → Save           │  │   │
+│  │  │ - Output: ChannelWriter<CompressedEventLogBase>    │  │   │
 │  │  └────────────────────────────────────────────────────┘  │   │
-│  │                                                           │   │
+│  │                                                          │   │
 │  │  ┌────────────────────────────────────────────────────┐  │   │
 │  │  │ KafkaHealthMonitor                                │  │   │
 │  │  │ - Periodic connection checks                      │  │   │
