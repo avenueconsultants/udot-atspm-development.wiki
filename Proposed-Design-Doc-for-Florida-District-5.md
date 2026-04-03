@@ -130,11 +130,10 @@ A new workflow called `KafkaLocationEventWorkflow` will:
 ┌─────────────────────────────────────────────────────────────────┐
 │ Kafka Event (KafkaEvent)                                        │
 │ {                                                               │
-│   "deviceId": "DEVICE-001",                                     │
-│   "locationIdentifier": "LOC-123",                              │
-│   "eventTimestamp": "2026-03-27T14:30:00Z",                     │
-│   "eventData": "...",                                           │
-│   "payload": {...}                                              │
+│   "signalId": "LOC-123",                              │
+│   "timestamp": "2026-03-27T14:30:00Z",                     │
+│   "eventCode": "..."                                              │
+│   "eventParam": "..."                                              │
 │ }                                                               │
 └──────────────────┬──────────────────────────────────────────────┘
                    │
