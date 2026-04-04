@@ -83,8 +83,8 @@ A new workflow called `KafkaLocationEventWorkflow` will:
 
 2. **Location-Based Batching**
    - Groups events by `LocationIdentifier` before batching
-   - Configurable batch size (e.g., 1000 events per location)
-   - Configurable batch timeout (e.g., 5 seconds max wait)
+   - Configurable batch size (e.g., 50000 events per location) (This is set in the secrets DeviceEventLoggingConfiguration.BatchSize)
+   - Configurable batch timeout (e.g., 3 min max wait)
    - Partial batch flush if timeout reached (prevents data staleness)
 
 3. **High-Throughput Processing**
