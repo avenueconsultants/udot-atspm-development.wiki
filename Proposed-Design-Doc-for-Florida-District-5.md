@@ -88,8 +88,8 @@ A new workflow called `KafkaLocationEventWorkflow` will:
    - Partial batch flush if timeout reached (prevents data staleness)
 
 3. **High-Throughput Processing**
-   - Parallel decode workers (configurable, default 50)
-   - Parallel archive/compression workers (configurable, default 20)
+   - Parallel decode workers (configurable, default 5) (This is set in the secrets DeviceEventLoggingConfiguration.ParallelProcesses)
+   - Parallel archive/compression workers (configurable, default 5) (This is set in the secrets DeviceEventLoggingConfiguration.ParallelProcesses)
    - Single database writer with connection pooling (prevents deadlocks)
    - Designed to handle 100,000+ events/second in bursts
 
@@ -99,7 +99,7 @@ A new workflow called `KafkaLocationEventWorkflow` will:
    - Independent failure tracking per step
    - Graceful degradation (continues processing despite individual failures)
 
-5. **Email Notifications**
+5. **Email Notifications (Optional if Enough time)**
    - Alerts on Kafka connection loss
    - Alerts on decode failures (above threshold)
    - Alerts on database write failures
@@ -110,7 +110,7 @@ A new workflow called `KafkaLocationEventWorkflow` will:
    - Runs as `BackgroundService` (hosted service in ASP.NET Core)
    - Starts automatically when application starts
    - Graceful shutdown with pending event completion
-   - Health checks for monitoring
+   - Health checks for monitoring (reconnect if fails)
    - Suitable for deployment as Docker container, Windows Service, or Kubernetes pod
 
 ### ✅ Non-Destructive to Current System
@@ -146,21 +146,21 @@ A new workflow called `KafkaLocationEventWorkflow` will:
                    ▼
         ┌──────────────────────┐
         │ Decode Event         │ (Parse & validate)
-        │ 50 parallel workers  │ (Configurable)
+        │ 5 parallel workers   │ (Configurable)
         │ Dead-letter on fail  │
         └──────────────────────┘
                    │
                    ▼
         ┌──────────────────────┐
         │ Batch by Location    │ (Group LocationId)
-        │ 1000 events/batch    │ (Configurable)
-        │ 5 second timeout     │ (Configurable)
+        │ 50000 events/batch   │ (Configurable)
+        │ 3 minute timeout     │ (Configurable)
         └──────────────────────┘
                    │
                    ▼
         ┌──────────────────────┐
         │ Archive/Compress     │ (Reduce storage)
-        │ 20 parallel workers  │ (Configurable)
+        │ 5 parallel workers   │ (Configurable)
         └──────────────────────┘
                    │
                    ▼
@@ -186,11 +186,11 @@ Time    Event           Action
 00:01   Event 2 arrives → Decode → Batching queue (Location-A)
 00:02   Event 3 arrives → Decode → Batching queue (Location-B)
 ...
-04:58   Batch of 1000 for Location-A fills → Archive → Save (DB write 1)
-04:59   Batch of 1000 for Location-B fills → Archive → Save (DB write 2)
-05:00   Timeout reached for Location-C (950 events) → Flush → Save (DB write 3)
+02:58   Batch of 50000 for Location-A fills → Archive → Save (DB write 1)
+02:59   Batch of 50000 for Location-B fills → Archive → Save (DB write 2)
+03:00   Timeout reached for Location-C (950 events) → Flush → Save (DB write 3)
 
-Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
+Result: 3 database writes for ~50,950 events (vs 50,950 individual writes)
         Compression ratio: ~40% for typical event logs
 ```
 
@@ -251,8 +251,8 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 │  │  │ - Manages workflow lifecycle                       │  │   │
 │  │  │ - Handles graceful shutdown                        │  │   │
 │  │  └───────────┬────────────────────────────────────────┘  │   │
-│  │             │                                            │   │
-│  │             ▼                                            │   │
+│  │              │                                           │   │
+│  │              ▼                                           │   │
 │  │  ┌────────────────────────────────────────────────────┐  │   │
 │  │  │ KafkaLocationEventWorkflow                         │  │   │
 │  │  │ - Input: ActionBlock<KafkaEvent>                   │  │   │
@@ -261,41 +261,41 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 │  │  └────────────────────────────────────────────────────┘  │   │
 │  │                                                          │   │
 │  │  ┌────────────────────────────────────────────────────┐  │   │
-│  │  │ KafkaHealthMonitor                                │  │   │
-│  │  │ - Periodic connection checks                      │  │   │
-│  │  │ - Sends email alerts on disconnect                │  │   │
+│  │  │ KafkaHealthMonitor (optional if time)              │  │   │
+│  │  │ - Periodic connection checks                       │  │   │
+│  │  │ - Sends email alerts on disconnect                 │  │   │
 │  │  └────────────────────────────────────────────────────┘  │   │
 │  └──────────────────────────────────────────────────────────┘   │
-│                                                                  │
+│                                                                 │
 │  ┌──────────────────────────────────────────────────────────┐   │
 │  │ Workflow Steps (TPL Dataflow)                            │   │
-│  │                                                           │   │
-│  │  ┌─────────┐  ┌─────────┐  ┌──────────┐  ┌────────┐    │   │
-│  │  │ Decode  │→ │ Batch   │→ │ Archive  │→ │ Save   │    │   │
-│  │  │         │  │ Location│  │          │  │        │    │   │
-│  │  │ 50 par  │  │ 1000 sz │  │ 20 par   │  │ 1 par  │    │   │
-│  │  └─────────┘  └─────────┘  └──────────┘  └────────┘    │   │
-│  │                                                           │   │
+│  │                                                          │   │
+│  │  ┌─────────┐  ┌─────────┐  ┌──────────┐  ┌────────┐      │   │
+│  │  │ Decode  │→ │ Batch   │→ │ Archive  │→ │ Save   │      │   │
+│  │  │         │  │ Location│  │          │  │        │      │   │
+│  │  │ 5 par   │  │ 50000 sz│  │ 5 par    │  │ 1 par  │      │   │
+│  │  └─────────┘  └─────────┘  └──────────┘  └────────┘      │   │
+│  │                                                          │   │
 │  └──────────────────────────────────────────────────────────┘   │
-│                                                                  │
+│                                                                 │
 │  ┌──────────────────────────────────────────────────────────┐   │
 │  │ External Services (Injected)                             │   │
-│  │                                                           │   │
-│  │  ┌─────────────────────┐  ┌──────────────────────────┐  │   │
-│  │  │ IWatchdogEmailSvc   │  │ IEventLogRepository      │  │   │
-│  │  │ - Send alerts       │  │ - Bulk upsert            │  │   │
-│  │  └─────────────────────┘  └──────────────────────────┘  │   │
-│  │                                                           │   │
-│  │  ┌──────────────────────────────────────────────────┐   │   │
-│  │  │ Configuration / Options                          │   │   │
-│  │  │ - KafkaLocationWorkflowEmailOptions              │   │   │
-│  │  │ - KafkaLocationWorkflowOptions                   │   │   │
-│  │  │ - Batching configuration                         │   │   │
-│  │  └──────────────────────────────────────────────────┘   │   │
-│  │                                                           │   │
+│  │                                                          │   │
+│  │  ┌─────────────────────┐                                 │   │
+│  │  │IEventLogRepository  │                                 │   │
+│  │  │ - Bulk upsert       │                                 │   │
+│  │  └─────────────────────┘                                 │   │
+│  │                                                          │   │
+│  │  ┌──────────────────────────────────────────────────┐    │   │
+│  │  │ Configuration / Options                          │    │   │
+│  │  │ - KafkaLocationWorkflowEmailOptions              │    │   │
+│  │  │ - KafkaLocationWorkflowOptions                   │    │   │
+│  │  │ - Batching configuration                         │    │   │
+│  │  └──────────────────────────────────────────────────┘    │   │
+│  │                                                          │   │
 │  └──────────────────────────────────────────────────────────┘   │
-│                                                                  │
-└──────────────────────────────────────────────────────────────────┘
+│                                                                 │
+└─────────────────────────────────────────────────────────────────┘
 
                             External Systems
                                   │
@@ -305,7 +305,7 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
             ┌──────────┐    ┌──────────┐   ┌──────────────┐
             │ Kafka    │    │Database  │   │Email Server  │
             │Broker    │    │(SQL/     │   │(SMTP)        │
-            │          │    │ MySQL/   │   │              │
+            │          │    │ MySQL/   │   │(only if time)│
             │(Events)  │    │Oracle)   │   │              │
             └──────────┘    └──────────┘   └──────────────┘
 ```
@@ -320,14 +320,14 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 
 1. **Kafka Event Structure**
    - Kafka events will be JSON-formatted strings in UTF-8 encoding
-   - Each event contains a `LocationIdentifier` field (string, required)
+   - Each event contains a `SignalIdentifier` field (string, required)
    - Each event contains decoded or semi-decoded event data (not binary)
    - Events are idempotent (safe to process twice if de-duplication fails)
 
-2. **Location Identifier Consistency**
-   - `LocationIdentifier` values are consistent across events (same format/encoding)
-   - No null or whitespace-only location identifiers
-   - Location identifiers exist in the reference database OR can be updated/created on first reference
+2. **Signal Identifier Consistency**
+   - `SignalIdentifier` values are consistent across events (same format/encoding)
+   - No null or whitespace-only signal identifiers
+   - Signal identifiers exist in the reference database
 
 3. **EventLogModel Compatibility**
    - Kafka events can be decoded into existing `EventLogModelBase` derivatives
@@ -339,9 +339,9 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 4. **Kafka Availability & Retention**
    - Kafka cluster is stable and available 99.9% of the time during operation
    - Kafka broker configuration supports consumer groups and offset tracking
-   - **Topic retention configured to at least 7 days** (prevents data loss if service down)
+   - **Topic retention configured to at least 1 day** (prevents data loss if service down)
    - Kafka consumer group offsets persist in `__consumer_offsets` topic
-   - Kafka is accessible on configured bootstrap servers with authentication (if needed)
+   - Kafka is accessible on configured Kubernetes servers with authentication (if needed)
 
 5. **Database Idempotency & Upserts**
    - **CRITICAL: `IEventLogRepository.Upsert()` must be idempotent**
@@ -351,7 +351,7 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
    - Database can handle 10-20 bulk insert operations per second
    - No schema changes required to existing `CompressedEventLogBase` or related tables
 
-6. **Email Service**
+6. **Email Service (optional only if time permits)**
    - Existing `IWatchdogEmailService` can be reused for alert notifications
    - SMTP server is stable and accessible
    - Email recipients configured in application settings
@@ -372,10 +372,8 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 ### Operational Assumptions
 
 9. **Monitoring & Observability**
-   - Health check endpoint available for orchestration platforms
-   - Application logging configured and centralized
-   - Email alerts received and monitored by operations team
-   - Metrics exposed via health checks or Application Insights (optional)
+   - Health check endpoint available for orchestration platforms (the alive check for kafka is up)
+   - Application logging is configured
 
 10. **Graceful Shutdown**
     - Application has 30-60 second timeout to complete pending operations
@@ -391,8 +389,8 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
     - Location count: 100-10,000 distinct locations
 
 12. **Batch Characteristics**
-    - Average batch size will be 500-1000 events (before reaching timeout)
-    - Batch timeout of 5 seconds is acceptable latency tradeoff
+    - Average batch size will be 500-50,000 events (before reaching timeout)
+    - Batch timeout of 3-5 minutes is acceptable latency tradeoff
     - Some locations may reach batch limit faster than others (expected)
 
 ---
@@ -402,8 +400,9 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 ### Phase 1: Core Workflow Implementation
 
 **Deliverables:**
+- DeviceConfiguration for Virtual Device. (Support the current architecture by using a virtual Device to make connection to location one-to-one though events coming through Kafka [a singular device] can support many locations.)
 - `KafkaLocationEventWorkflow` class
-- `DecodeKafkaEventsWithErrorTracking` step
+- `DecodeKafkaEventsWithErrorTracking` step (This is called Decode to match the current naming convention of the existing workflow; when in reality it will just be parsing the Kafka event into Indiana events with the corrisponding LocationIdentifier mapped from the incoming SignalId. This is also where we will add in the virtual Device attached corrilated to each location.)
 - `BatchByLocationId` step
 - `KafkaLocationEventHostedService` for continuous operation
 
@@ -422,10 +421,10 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 **Deliverables:**
 - `KafkaHealthMonitor` service
 - Error wrapper classes for each workflow step
-- Email alert integration
-- Dead-letter queue handling
+- Email alert integration (optional)
+- Dead-letter queue handling (optional)
 
-**Configuration Required:**
+**Configuration (Optional):**
 - Email recipient addresses
 - Alert thresholds (e.g., alert after 3 consecutive DB failures)
 - Health check interval
@@ -435,18 +434,17 @@ Result: 3 database writes for ~2,950 events (vs 2,950 individual writes)
 **Deliverables:**
 - Dockerfile for containerized deployment
 - Docker Compose configuration
-- Health check endpoint
-- Integration tests
+- Various tests
 
 **Testing Scope:**
-- Unit tests for each workflow step
+- Unit tests for certain workflow steps
 - Integration tests with test Kafka broker
-- Load testing (10K, 100K, 500K events/sec)
-- Failure scenario testing (Kafka disconnect, DB timeout, malformed events)
+- Load testing (1K, 10K, 50K events/sec)
+- Failure scenario testing (Kafka disconnect, DB timeout, malformed events) (optional)
 
 ### Phase 4: Documentation & Handoff
 
-**Deliverables:**
+**Deliverables (optional - Jackson??):**
 - Operational runbook
 - Configuration guide
 - Troubleshooting guide
@@ -469,8 +467,8 @@ Infrastructure/
 ├── WorkflowSteps/
 │   ├── DecodeKafkaEventsWithErrorTracking.cs (NEW)
 │   │   - Decodes Kafka events into EventLogModel
-│   │   - Sends errors to dead-letter queue
-│   │   - Email alert on threshold
+│   │   - Sends errors to dead-letter queue (optional)
+│   │   - Email alert on threshold (optional)
 │   │
 │   ├── BatchByLocationId.cs (NEW)
 │   │   - Groups events by LocationIdentifier
@@ -482,7 +480,7 @@ Infrastructure/
 │   │   - Tracks consecutive failures
 │   │   - Email alerts on DB failures
 │   │   - CRITICAL: Commits Kafka offsets AFTER successful DB write
-│   │   - Handles dead-letter routing for permanent failures
+│   │   - Handles dead-letter routing for permanent failures (optional)
 │   │   - Detects idempotent duplicates (already in DB)
 │
 ├── HostedServices/
@@ -491,7 +489,7 @@ Infrastructure/
 │   │   - Manages workflow lifecycle
 │   │   - Graceful shutdown handling
 │   │
-│   └── KafkaHealthMonitor.cs (NEW)
+│   └── KafkaHealthMonitor.cs (NEW) (optional)
 │       - Periodic connection health checks
 │       - Alerts on Kafka disconnect
 │       - Tracks uptime metrics
@@ -502,12 +500,12 @@ Infrastructure/
     │   - Location identifier
     │   - Event payload
     │
-    ├── KafkaLocationWorkflowOptions.cs (NEW)
+    ├── KafkaLocationWorkflowOptions.cs (NEW) (Should be in secrets)
     │   - Kafka configuration
     │   - Batching configuration
     │   - Parallelism configuration
     │
-    └── KafkaLocationWorkflowEmailOptions.cs (NEW)
+    └── KafkaLocationWorkflowEmailOptions.cs (NEW) (optional)
         - Email recipient configuration
         - Alert threshold configuration
         - Alert type toggles
@@ -535,7 +533,7 @@ Infrastructure/WorkflowSteps/
 └── SaveArchivedEventLogs.cs ✓ Reusable
 
 Application/Services/
-└── IWatchdogEmailService.cs ✓ Reused for alerts
+└── IWatchdogEmailService.cs ✓ Reused for alerts (optional)
 ```
 
 ### New Configuration Files
@@ -559,6 +557,7 @@ appsettings.json (configuration additions):
       "ArchiveWorkers": 20,
       "SaveWorkers": 1
     },
+    //Optional if time
     "EmailNotifications": {
       "EmailOnKafkaDisconnect": true,
       "EmailOnDecodeFail": true,
@@ -654,7 +653,7 @@ appsettings.json (configuration additions):
 - **Disk I/O for archives**: Increase ArchiveWorkers if using local disk
 - **DB throughput**: Increase SaveWorkers only with connection pooling tuning
 
-### Email Notification Configuration
+### Email Notification Configuration (optional)
 
 ```json
 {
@@ -1380,178 +1379,6 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 
 ---
 
-## Extra Features to Add If We Have Time
-
-### Phase 5: Advanced Monitoring & Observability (Optional)
-
-**Deliverables:**
-- Application Insights / DataDog integration for metrics collection
-- Custom health check indicators
-- Real-time dashboard for Kafka lag, batch throughput, error rates
-- Prometheus metrics endpoint for Kubernetes monitoring
-- Historical trending and alerting on trends (e.g., avg batch size increasing)
-
-**Estimated Effort:** 1-2 weeks
-
-**Value:**
-- Early warning on degradation
-- Capacity planning insights
-- Performance optimization data
-
----
-
-### Phase 6: Advanced Database Optimization (Optional)
-
-**Deliverables:**
-- Connection pool tuning and dynamic adjustment
-- Batch size auto-tuning based on DB response times
-- Compressed event log storage optimization (compression ratio analysis)
-- Database query optimization and index strategies
-- Archive purging strategy for old compressed logs
-
-**Estimated Effort:** 1-2 weeks
-
-**Value:**
-- 20-30% reduction in DB write latency
-- Better resource utilization
-- Cost savings on storage
-
----
-
-### Phase 7: Consumer Group Management & Scaling (Optional)
-
-**Deliverables:**
-- Multiple consumer group instances for horizontal scaling
-- Consumer group rebalancing strategy
-- Partition assignment optimization
-- Consumer lag monitoring and alerting
-- Dead-letter queue consumer service (manual inspection & replay)
-
-**Estimated Effort:** 2-3 weeks
-
-**Value:**
-- Scale to 500K+ events/sec if needed
-- Better distribution of load
-- Partition-level diagnostics
-
----
-
-### Phase 8: Advanced Error Handling & Recovery (Optional)
-
-**Deliverables:**
-- Circuit breaker pattern for failing downstream services
-- Exponential backoff with jitter for retries
-- Bulkhead isolation (separate threads for different error types)
-- Automatic recovery procedures (e.g., auto-restart Kafka consumer on repeated failures)
-- Human-in-the-loop recovery for dead-letter queue processing
-- Event replay capability (replay events from specific timestamp)
-
-**Estimated Effort:** 2-3 weeks
-
-**Value:**
-- More resilient to cascading failures
-- Better recovery from edge cases
-- Manual override capabilities for operations team
-
----
-
-### Phase 9: Performance & Tuning Tools (Optional)
-
-**Deliverables:**
-- Performance profiling guide (CPU, memory, I/O)
-- Load testing harness (generate synthetic events at configurable rates)
-- Batch size recommendation engine (based on Kafka lag and DB throughput)
-- Parallelism tuning analyzer
-- Bottleneck identification tool
-
-**Estimated Effort:** 1-2 weeks
-
-**Value:**
-- Easy performance baseline establishment
-- Tuning recommendations for different deployment sizes
-- Self-service performance diagnostics
-
----
-
-### Phase 10: Operational Runbooks & Documentation (Optional)
-
-**Deliverables:**
-- Runbook: Kafka connection troubleshooting
-- Runbook: Database write failures (recovery procedures)
-- Runbook: Memory leak detection and remediation
-- Runbook: Consumer group rebalancing
-- Runbook: Dead-letter queue processing and event replay
-- FAQ: Common issues and solutions
-- Performance tuning guide by deployment size
-- Disaster recovery procedures
-
-**Estimated Effort:** 1 week
-
-**Value:**
-- Faster MTTR (mean time to recovery) for operations
-- Self-service troubleshooting
-- Knowledge capture for team
-
----
-
-### Phase 11: Advanced Testing Scenarios (Optional)
-
-**Deliverables:**
-- Chaos engineering tests (random service failures)
-- Extended stability testing (30 days continuous running)
-- Multi-region failover testing
-- Kafka broker failure/recovery scenarios
-- Database failover testing
-- Network partition testing
-- Memory pressure testing
-- Concurrent offset commit testing
-
-**Estimated Effort:** 2-3 weeks
-
-**Value:**
-- High confidence in production readiness
-- Edge case handling
-- SLA validation
-
----
-
-### Phase 12: Integration with Existing Systems (Optional)
-
-**Deliverables:**
-- Integration with existing WatchDog service for unified alerting
-- Integration with existing health check framework
-- Metrics pipeline to existing monitoring system
-- Log aggregation setup
-- Integration tests with real production-like data
-
-**Estimated Effort:** 1-2 weeks
-
-**Value:**
-- Unified operations experience
-- Reuse of existing infrastructure
-- Lower operational overhead
-
----
-
-### Phase 13: API & Management Interface (Optional)
-
-**Deliverables:**
-- REST API for workflow control (pause, resume, restart)
-- Consumer group offset reset endpoint (emergency rewind)
-- Metrics query endpoint (real-time status)
-- Batch replay endpoint (replay events by date range)
-- Configuration hot-reload (change settings without restart)
-- Admin dashboard web UI (real-time visualization)
-
-**Estimated Effort:** 2-3 weeks
-
-**Value:**
-- Operational flexibility
-- Emergency recovery procedures
-- Real-time visibility
-
----
-
 ## Recommended Prioritization
 
 **Must Have (Core Commitment):**
@@ -1560,14 +1387,6 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 - Fail-safe mechanisms (offset management, dead-letter)
 - Unit & integration tests
 - Load testing validation
-
-**Should Have (Add if timeline allows ~3-4 weeks extra):**
-- Advanced monitoring & observability (Phase 5)
-- Operational runbooks & documentation (Phase 10)
-- Integration with existing systems (Phase 12)
-
-**Nice to Have (Add if budget allows ~8+ weeks extra):**
-- All remaining phases
 
 ---
 
@@ -1581,16 +1400,6 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 | **Load Testing & Tuning** | **1 week** | **Must** | Blocked on approval |
 | **Documentation** | **3-5 days** | Must | Blocked on approval |
 | **Total Core** | **~8 weeks** | - | - |
-| Phase 5: Monitoring | 1-2 weeks | Should | Optional |
-| Phase 6: DB Optimization | 1-2 weeks | Should | Optional |
-| Phase 7: Consumer Scaling | 2-3 weeks | Should | Optional |
-| Phase 8: Advanced Error Handling | 2-3 weeks | Nice | Optional |
-| Phase 9: Performance Tools | 1-2 weeks | Nice | Optional |
-| Phase 10: Runbooks | 1 week | Should | Optional |
-| Phase 11: Chaos Testing | 2-3 weeks | Nice | Optional |
-| Phase 12: System Integration | 1-2 weeks | Nice | Optional |
-| Phase 13: Management API | 2-3 weeks | Nice | Optional |
-| **Total Extended** | **~30+ weeks** | - | - |
 
 ---
 
@@ -1633,7 +1442,7 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 
 ### Deferred Features (Post-Contract)
 
-❌ **Not in 2 weeks (add after delivery):**
+❌ **Not in 2 weeks (optional mod to contract after delivery):**
 - Advanced monitoring/metrics
 - Performance optimization
 - Consumer group scaling
@@ -1649,11 +1458,11 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 #### **Day 1-2: Kafka Listener Setup (8 hours)**
 
 **Tasks:**
-- [ ] Create `KafkaEvent.cs` model (30 min)
-- [ ] Create `KafkaLocationWorkflowOptions.cs` config class (30 min)
-- [ ] Create basic Kafka consumer wrapper (2 hours)
-- [ ] Implement `KafkaLocationEventHostedService` (3 hours)
-- [ ] Wire into Program.cs DI (1 hour)
+- [ ] Create `KafkaEvent.cs` model
+- [ ] Create `KafkaLocationWorkflowOptions.cs` config class
+- [ ] Create basic Kafka consumer wrapper
+- [ ] Implement `KafkaLocationEventHostedService`
+- [ ] Wire into Program.cs DI
 
 **Deliverable:** Service starts, connects to Kafka, logs messages
 
@@ -1664,11 +1473,11 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 #### **Day 3-4: TPL Workflow & Batching (8 hours)**
 
 **Tasks:**
-- [ ] Create `KafkaLocationEventWorkflow` class (2 hours)
-- [ ] Create `DecodeKafkaEventsWithErrorTracking` step (2 hours)
-- [ ] Create `BatchByLocationId` step with TimeoutBlock (2 hours)
-- [ ] Reuse existing `ArchiveDataEvents` (30 min)
-- [ ] Link workflow steps together (1 hour)
+- [ ] Create `KafkaLocationEventWorkflow` class
+- [ ] Create `DecodeKafkaEventsWithErrorTracking` step
+- [ ] Create `BatchByLocationId` step with TimeoutBlock
+- [ ] Reuse existing `ArchiveDataEvents`
+- [ ] Link workflow steps together
 
 **Deliverable:** Events flow through decode → batch → archive pipeline
 
@@ -1679,14 +1488,14 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 #### **Day 5: Offset Management & Error Handling (8 hours)**
 
 **Tasks:**
-- [ ] Create `SaveWithErrorNotification` wrapping existing save step (2 hours)
-- [ ] Implement offset commit AFTER DB write (1.5 hours)
-- [ ] Create basic dead-letter handler (1.5 hours)
-- [ ] Configure appsettings.json with Kafka settings (1 hour)
-- [ ] Add email alert on Kafka disconnect (1 hour)
-- [ ] Testing above components (1 hour)
+- [ ] Create `SaveWithErrorNotification` wrapping existing save step (optional)
+- [ ] Implement offset commit AFTER DB write
+- [ ] Create basic dead-letter handler (optional)
+- [ ] Configure appsettings.json with Kafka settings
+- [ ] Add email alert on Kafka disconnect (optional)
+- [ ] Testing above components
 
-**Deliverable:** Offsets committed correctly, errors sent to dead-letter
+**Deliverable:** Offsets committed correctly
 
 **Shortcut:** Dead-letter = simple file logging (upgrade to Kafka topic later)
 
@@ -1697,11 +1506,11 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 #### **Day 6-7: Unit Tests (8 hours)**
 
 **Tasks:**
-- [ ] Unit test: `DecodeKafkaEventsWithErrorTracking` (2 hours)
-- [ ] Unit test: `BatchByLocationId` logic (2 hours)
-- [ ] Unit test: Offset commit on success/failure (2 hours)
-- [ ] Integration test: Full happy path (1.5 hours)
-- [ ] Integration test: Error scenarios (0.5 hours)
+- [ ] Unit test: `DecodeKafkaEventsWithErrorTracking`
+- [ ] Unit test: `BatchByLocationId` logic
+- [ ] Unit test: Offset commit on success/failure
+- [ ] Integration test: Full happy path 
+- [ ] Integration test: Error scenarios 
 
 **Deliverable:** ≥80% code coverage on critical paths
 
@@ -1714,11 +1523,10 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 #### **Day 8-9: Load Testing (8 hours)**
 
 **Tasks:**
-- [ ] Create load test script (Kafka event generator) (2 hours)
-- [ ] Run baseline test: 1000 events/sec (1 hour)
-- [ ] Run stress test: 10,000 events/sec (1 hour)
-- [ ] Measure latency, throughput, memory (1 hour)
-- [ ] Document results and create report (2 hours)
+- [ ] Create load test script (Kafka event generator)
+- [ ] Run baseline test: 1000 events/sec
+- [ ] Run stress test: 10,000 events/sec
+- [ ] Measure latency, throughput, memory
 
 **Deliverable:** Load test results showing throughput and latency baseline
 
@@ -1731,138 +1539,11 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 #### **Day 10: Deployment & Validation (4 hours)**
 
 **Tasks:**
-- [ ] Create Docker Compose for local testing (1.5 hours)
-- [ ] Manual end-to-end validation (1 hour)
-- [ ] Bug fixes and final tweaks (1.5 hours)
+- [ ] Create Docker Compose for local testing (optional)
+- [ ] Manual end-to-end validation
+- [ ] Bug fixes and final tweaks
 
 **Deliverable:** Working Docker Compose setup, all tests passing
-
----
-
-### Daily Standup Goals (Template)
-
-```
-Day X Status:
-- ✅ Completed: [Task 1, Task 2]
-- ⏳ In Progress: [Task]
-- 🚫 Blocked: [Issue]
-- 📊 Risk Level: Green/Yellow/Red
-```
-
----
-
-### Risk Mitigation for 2-Week Timeline
-
-| Risk | Likelihood | Mitigation |
-|------|-----------|-----------|
-| **Scope creep** | HIGH | Red-line MVP; defer extras to Phase 2 |
-| **Testing incomplete** | MEDIUM | Focus on happy path only in Week 2 |
-| **Kafka connection issues** | MEDIUM | Start with Docker Kafka early, test in parallel |
-| **DB schema incompatibility** | MEDIUM | Validate idempotent upsert works on Day 1 |
-| **Load test reveals bottleneck** | MEDIUM | Cap test at 10K events/sec (not ambitious) |
-| **Team context switching** | HIGH | Dedicated sprint, no interruptions |
-| **Offset commit bugs** | MEDIUM | Heavy testing on Day 5-6 |
-
----
-
-### Definition of Done (2 Weeks)
-
-✅ **Requirement 1: Kafka Listener**
-- [ ] Connects to Kafka on startup
-- [ ] Consumes messages continuously
-- [ ] Logs connection status
-
-✅ **Requirement 2: TPL Insert**
-- [ ] Decode → Batch → Archive → Save pipeline works
-- [ ] Events batched by LocationIdentifier
-- [ ] No data loss in happy path
-
-✅ **Requirement 3: Fail-Safe Mechanisms**
-- [ ] Offsets committed AFTER successful DB write
-- [ ] Dead-letter queue captures errors
-- [ ] Email alerts on Kafka/DB failures
-
-✅ **Requirement 4: Load Testing**
-- [ ] Load test script creates and measures throughput
-- [ ] Achieves ≥10K events/sec
-- [ ] Latency < 5 seconds documented
-
-✅ **Requirement 5: Unit Tests**
-- [ ] ≥80% code coverage on workflow steps
-- [ ] Happy path integration test passes
-- [ ] Error handling tested
-
----
-
-### What's NOT in 2 Weeks (Post-Delivery Backlog)
-
-| Feature | Why Deferred | Effort |
-|---------|-------------|--------|
-| **Consumer group scaling** | Complex partition management | 2-3 weeks |
-| **Advanced monitoring (Prometheus)** | Nice-to-have, not required | 1-2 weeks |
-| **Chaos testing** | Beyond MVP scope | 2-3 weeks |
-| **100K+ events/sec testing** | Stress testing, not baseline | 1 week |
-| **Operational runbooks** | Required for production roll-out | 1 week |
-| **Management API** | Admin features for future | 2-3 weeks |
-| **System integration (WatchDog)** | Can integrate after MVP | 1-2 weeks |
-
----
-
-### Sprint Success Criteria
-
-🎯 **On Day 10, you should have:**
-
-1. 🟢 Working Kafka listener consuming events
-2. 🟢 Events processed through batching → saving pipeline
-3. 🟢 Offset management working correctly
-4. 🟢 Email alerts firing on failures
-5. 🟢 Unit tests passing (≥80% coverage)
-6. 🟢 Load test showing 10K events/sec capability
-7. 🟢 Docker Compose environment running end-to-end
-8. 🟢 All 5 requirements met at MVP level
-
----
-
-### Recommended Team Composition
-
-- **1 Senior Dev:** Architecture, Kafka integration, mentoring
-- **1-2 Mid/Junior Devs:** Implementation, testing
-- **1 QA/Test:** Load testing, test automation
-- **1 DevOps:** Docker setup, environment configuration
-
-**Full-time sprint:** No context switching, dedicated team
-
----
-
-### Communication & Handoff
-
-**Week 1 Checkpoint (Day 5):**
-- [ ] Kafka listener working
-- [ ] Workflow pipeline linked
-- [ ] Offset management tested
-
-**Week 2 Final (Day 10):**
-- [ ] All tests passing
-- [ ] Load testing complete
-- [ ] Ready for contract sign-off
-
-**Post-Sprint (Week 3+):**
-- Document known limitations
-- Plan Phase 2: Advanced features
-- Schedule production deployment
-
----
-
-### Notes & Dependencies
-
-**Critical Assumptions for 2-Week Timeline:**
-1. ✅ Database idempotent upsert already works (validate Day 1)
-2. ✅ Kafka broker accessible and configured
-3. ✅ Team has Kafka/C# experience
-4. ✅ No external approvals/change control delays
-5. ✅ Test environment available Day 1
-
-**If any assumption fails:** Timeline extends to 3-4 weeks
 
 ---
 
